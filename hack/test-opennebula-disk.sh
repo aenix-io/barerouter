@@ -16,7 +16,8 @@
 # and the bootloader is too. The console is kept in a log for when a check
 # fails.
 #
-# The VM is the smallest a zone gives a router: one CPU and 512 MB, or MEM. DISK_BUS is
+# The VM is the smallest the image runs on (docs/opennebula.md): one CPU and
+# 768 MB, or MEM. DISK_BUS is
 # how the boot disk is attached: virtio, or what a zone uses for a disk named
 # sda, which is scsi (virtio-scsi), lsi (the LSI controller libvirt falls back
 # to) or sata. NIC_MODEL is the model of the NICs; a zone that names none gets
@@ -31,7 +32,7 @@ DISK="$(cd "$(dirname "$DISK")" && pwd)/$(basename "$DISK")"
 PORT="${PORT:-8443}"
 DISK_BUS="${DISK_BUS:-scsi}"
 NIC_MODEL="${NIC_MODEL:-virtio-net-pci}"
-MEM="${MEM:-512}"
+MEM="${MEM:-768}"
 HOST=one-router
 # ETH0 is the uplink the API is reached on; it is given the higher PCI address.
 MAC0=02:00:0a:00:02:0f
@@ -187,9 +188,10 @@ qemu-system-x86_64 "${ACCEL[@]}" -m "$MEM" -smp 1 \
   -display none -monitor none -serial "file:${WORK}/console.log" &
 QEMU_PID=$!
 
-# api <endpoint> <data>, as the controller: a client certificate and no key.
+# api <endpoint> <data> [timeout], as the controller: a client certificate and
+# no key. A commit on the smallest VM takes minutes, not seconds.
 api() {
-  curl -sk --max-time 60 --cert "${WORK}/client.crt" --key "${WORK}/client.key" \
+  curl -sk --max-time "${3:-60}" --cert "${WORK}/client.crt" --key "${WORK}/client.key" \
     --data-urlencode "data=$2" "https://127.0.0.1:${PORT}/$1"
 }
 # value <json of an API answer>: its data, or nothing when it did not succeed.
@@ -254,9 +256,9 @@ ok "a request without a client certificate is refused (HTTP ${code})"
 first="$(fingerprint)"
 [ -n "$first" ] || fail "the API presented no certificate"
 
-api configure '[{"op":"set","path":["protocols","static","route","198.51.100.0/24","blackhole"]}]' | value >/dev/null \
+api configure '[{"op":"set","path":["protocols","static","route","198.51.100.0/24","blackhole"]}]' 600 | value >/dev/null \
   || fail "the API refused a configuration change"
-api config-file '{"op":"save"}' | value >/dev/null || fail "the API refused to save the configuration"
+api config-file '{"op":"save"}' 600 | value >/dev/null || fail "the API refused to save the configuration"
 api reboot '{"op":"reboot","path":["now"]}' >/dev/null || true
 
 echo "I: waiting for the reboot"

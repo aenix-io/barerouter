@@ -8,6 +8,10 @@ There is no container image of it: a zone downloads an image over HTTP, so the r
 
 The disk is built by `hack/build-disk.sh` with `PLATFORM=opennebula` from the ISO and the vyos-build tree of the same run: `build-vyos-image --reuse-iso` with `opennebula/flavor.toml` makes a 10 GB raw disk with the serial console on `ttyS0` at 115200, and `appliance/inject-appliance.sh` adds the appliance to it. `hack/test-opennebula-disk.sh` boots the result under QEMU with a context disk and checks everything this page promises a controller; `build.yml` and `release.yml` run it on every disk they build.
 
+## What the VM needs
+
+One CPU and 768 MB of memory at least. With 512 MB or 640 MB the router never comes up: the configuration daemons vyos-1x starts before it loads a configuration do not fit, the kernel is built without swap, so nothing can be added for them to fall back on, and the VM stays running with no address on any NIC. The boot test runs the disk at this minimum, so a vyos-1x that grows past it fails the build. The boot disk can be on virtio, virtio-scsi, an LSI SCSI controller or SATA, and the NICs can be virtio or an emulated model such as rtl8139.
+
 ## What the appliance adds
 
 These are the interface a consumer builds on, so a change to any of them is a breaking change of the disk.
