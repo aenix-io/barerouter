@@ -20,7 +20,7 @@ OVERLAY_DIR="${2:?}"
 DEB_DIR="${3:?}"
 
 # The one regex that has to keep matching upstream's menuentry line shape lives
-# in its own file so hack/grub-unrestrict.bats exercises this exact program
+# in its own file so hack/test-appliance.sh exercises this exact program
 # rather than a copy of it.
 UNRESTRICT_SED="$(dirname "$0")/grub-unrestrict.sed"
 [ -f "$UNRESTRICT_SED" ] || { echo "E: $UNRESTRICT_SED not found" >&2; exit 1; }
@@ -151,7 +151,7 @@ esac
 # has to sort before 40-vyos-menu-autoload.cfg, which is where the entries this
 # protects are defined.
 cat > "${GRUB_CFG_D}/05-cozy-superusers-autoload.cfg" <<EOF
-# Managed by barerouter (kubevirt/inject-appliance.sh).
+# Managed by barerouter (appliance/inject-appliance.sh).
 # The password is generated at build time and discarded; nothing can authenticate
 # against it. That is deliberate — see the comment in that script.
 set superusers="cozy-locked"

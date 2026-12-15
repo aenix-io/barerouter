@@ -2,7 +2,7 @@
 # Build the KubeVirt disk from the ISO hack/build-iso.sh produced.
 #
 # build-vyos-image --reuse-iso installs the ISO onto a disk without running
-# live-build again, and kubevirt/inject-appliance.sh then adds the appliance:
+# live-build again, and appliance/inject-appliance.sh then adds the appliance:
 # the NoCloud config seed, the guest agent, the config report and the locked
 # bootloader. The ISO itself is left untouched and is published as it is.
 set -euo pipefail
@@ -44,9 +44,12 @@ done
 
 cp "${REPO_ROOT}/kubevirt/flavor.toml" "${WORK}/data/build-flavors/kubevirt.toml"
 cp "$ISO" "${WORK}/barerouter.iso"
-rm -rf "${WORK}/kubevirt"
-mkdir -p "${WORK}/kubevirt"
-cp -r "${REPO_ROOT}/kubevirt/overlay" "${REPO_ROOT}/kubevirt/inject-appliance.sh" "${REPO_ROOT}/kubevirt/grub-unrestrict.sed" "${WORK}/kubevirt/"
+# What every disk carries is in appliance/, and the platform adds its own files
+# to the same overlay.
+rm -rf "${WORK}/appliance"
+mkdir -p "${WORK}/appliance"
+cp -r "${REPO_ROOT}/appliance/overlay" "${REPO_ROOT}/appliance/inject-appliance.sh" "${REPO_ROOT}/appliance/grub-unrestrict.sed" "${WORK}/appliance/"
+cp -r "${REPO_ROOT}/kubevirt/overlay/." "${WORK}/appliance/overlay/"
 
 docker run --rm -i \
   --privileged \
@@ -64,7 +67,7 @@ docker run --rm -i \
       kubevirt
     raw="$(find /vyos/build -maxdepth 1 -name "*.raw" -print -quit)"
     [ -n "$raw" ] || { echo "E: build-vyos-image produced no raw image" >&2; exit 1; }
-    sudo /vyos/kubevirt/inject-appliance.sh "$raw" /vyos/kubevirt/overlay /vyos/kubevirt-debs
+    sudo /vyos/appliance/inject-appliance.sh "$raw" /vyos/appliance/overlay /vyos/kubevirt-debs
     sudo qemu-img convert -f raw -O qcow2 "$raw" /vyos/build/kubevirt.qcow2
     sudo chown -R "$(id -u):$(id -g)" .
     # The packages the disk adds to the ISO, for its sources manifest.

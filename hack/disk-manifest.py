@@ -4,7 +4,7 @@
 Usage: disk-manifest.py <iso sources.md> <added packages.tsv> <output.md> <version>
 
 The disk is the ISO installed onto a disk image plus what
-kubevirt/inject-appliance.sh adds, so its manifest is the ISO's with a section
+appliance/inject-appliance.sh adds, so its manifest is the ISO's with a section
 for those additions: the Debian packages it installs, and the files and the
 upstream template edit that come from this repository at the same tag.
 """
@@ -33,7 +33,7 @@ lines = [
     "",
     "## Added by the KubeVirt disk",
     "",
-    f"The disk is the ISO above installed by `build-vyos-image --reuse-iso`, plus what `kubevirt/inject-appliance.sh` at tag `v{version}` adds: the files under `kubevirt/overlay`, a GRUB superuser file, and an edit of vyos-1x's GRUB template `grub_vyos_version.j2`, which stays under vyos-1x's licence and whose edit is the sed program `kubevirt/grub-unrestrict.sed` in the same tag. It also installs these Debian packages:",
+    f"The disk is the ISO above installed by `build-vyos-image --reuse-iso`, plus what `appliance/inject-appliance.sh` at tag `v{version}` adds: the files under `appliance/overlay` and `kubevirt/overlay`, a GRUB superuser file, and an edit of vyos-1x's GRUB template `grub_vyos_version.j2`, which stays under vyos-1x's licence and whose edit is the sed program `appliance/grub-unrestrict.sed` in the same tag. It also installs these Debian packages:",
     "",
     "| Source package | Version | Binary package |",
     "| --- | --- | --- |",

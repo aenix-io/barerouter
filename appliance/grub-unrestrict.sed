@@ -1,8 +1,8 @@
 # Mark a VyOS normal-boot GRUB menu entry bootable without authentication.
 #
-# Shared by hack/inject-appliance.sh (which applies it to both the entries
+# Shared by appliance/inject-appliance.sh (which applies it to both the entries
 # already generated into the image and the template a structure migration would
-# re-render them from) and hack/grub-unrestrict.bats, so the one regex that has
+# re-render them from) and hack/test-appliance.sh, so the one regex that has
 # to keep matching upstream's line shape is exercised by the test rather than
 # copied into it.
 #

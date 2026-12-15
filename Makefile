@@ -64,7 +64,7 @@ verify-pin:
 	hack/verify-pin.sh
 
 lint:
-	shellcheck hack/*.sh kubevirt/*.sh kubevirt/overlay/*.sh
+	shellcheck hack/*.sh appliance/*.sh appliance/overlay/*.sh
 	python3 -m py_compile hack/*.py debrand/chroot/*.chroot
 
 clean:
