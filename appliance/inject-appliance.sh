@@ -85,6 +85,14 @@ ln -sf /etc/systemd/system/barerouter-seed.service \
 # through vyos-1x's own modules, and at boot a step that no longer works is a
 # warning on the console and a router without it. Run here, against the
 # vyos-1x this image holds, an upstream change fails the build instead.
+# The version footer the seed gives a configuration that has none, computed
+# here by the image's own vyos-1x: see FOOTER in barerouter-seed-context.py.
+install -d "${MERGED}/usr/local/share/barerouter"
+chroot "$MERGED" python3 -B -c 'from vyos.component_version import add_system_version; add_system_version()' \
+    | sed '/./,$!d' > "${MERGED}/usr/local/share/barerouter/config-version"
+grep -q '^// vyos-config-version: "..*"$' "${MERGED}/usr/local/share/barerouter/config-version" \
+    || { echo "E: vyos-1x printed no configuration version footer" >&2; exit 1; }
+
 echo "I: checking the context seed against the image"
 # -B: importing vyos-1x as root would otherwise leave bytecode in the overlay.
 chroot "$MERGED" python3 -B /usr/local/sbin/barerouter-seed-context.py --check

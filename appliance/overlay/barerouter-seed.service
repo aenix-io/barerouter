@@ -5,8 +5,10 @@ Documentation=file:///usr/local/sbin/barerouter-seed.sh
 # /opt/vyatta/etc/config/config.boot when it starts, so the file has to be in
 # place before it does. udev must have settled first or blkid cannot see the
 # seed disk yet, and the NICs the seed binds to their names are not there.
+# After live-config, which generates locales on the first boot: that and the
+# seed together do not fit into a router of 512 MB.
 DefaultDependencies=no
-After=local-fs.target systemd-udev-settle.service
+After=local-fs.target systemd-udev-settle.service live-config.service
 Wants=systemd-udev-settle.service
 Before=vyos-router.service
 
@@ -14,6 +16,11 @@ Before=vyos-router.service
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/local/sbin/barerouter-seed.sh
+# When the kernel kills anything the seed runs for want of memory, stop the
+# whole unit: carrying on would install a configuration without its NIC names
+# and mark the disk seeded, and the next boot, which tries again while nothing
+# was installed, would then never do so.
+OOMPolicy=stop
 
 [Install]
 WantedBy=vyos.target

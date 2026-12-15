@@ -18,6 +18,11 @@ import sys
 from pathlib import Path
 
 TEMPLATES = Path("/opt/vyatta/share/vyatta-cfg/templates")
+# Written by inject-appliance.sh while the image is built. vyos-1x computes the
+# footer from its whole CLI reference, which takes over 200 MB, and a router
+# of 512 MB is killed for it on its first boot, when live-config is generating
+# locales at the same time. The footer is the same for every VM of an image.
+FOOTER = Path("/usr/local/share/barerouter/config-version")
 MAC_LINE = re.compile(r"^ETH(\d+)_MAC='(.*)'$")
 MAC = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
 
@@ -44,7 +49,6 @@ def console_kernel(config):
 
 
 def complete(path):
-    from vyos.component_version import append_system_version
     from vyos.configtree import ConfigTree
 
     config = ConfigTree(Path(path).read_text())
@@ -53,13 +57,16 @@ def complete(path):
     except Exception as e:
         say(f"W: the console device was left as seeded: {e}")
     text = config.to_string()
-    Path(path).write_text(text)
 
     # The controller writes current syntax but cannot know the component
     # versions of this image, and a file without the footer is taken for
     # version 0 and migrated from scratch on every boot.
     if not re.search(r"^// vyos-config-version:", text, re.M):
-        append_system_version(path)
+        try:
+            text = text.rstrip("\n") + "\n" + FOOTER.read_text()
+        except OSError as e:
+            say(f"W: no version footer added: {e}")
+    Path(path).write_text(text)
 
 
 def read_macs(path):
