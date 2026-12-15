@@ -13,15 +13,11 @@
 # The modules of the image are used rather than text edits, so that the file is
 # parsed and written the way the router itself does it. They move with vyos-1x,
 # which is why inject-appliance.sh runs --check in the image it has just built.
-import base64
-import datetime
-import hashlib
 import re
 import sys
 from pathlib import Path
 
 TEMPLATES = Path("/opt/vyatta/share/vyatta-cfg/templates")
-API_CERT = "barerouter-api"
 MAC_LINE = re.compile(r"^ETH(\d+)_MAC='(.*)'$")
 MAC = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
 
@@ -47,76 +43,15 @@ def console_kernel(config):
     config.set(device + ["kernel"])
 
 
-def api_certificate(config):
-    """Give the HTTPS API a certificate of this router's own.
-
-    Without one nginx serves the certificate the ssl-cert package generated
-    while the image was built, so every router booted from a release would
-    present the same certificate, and its private key is in the published
-    image. A key made here never leaves the VM: the controller is not handed
-    it, it remembers the fingerprint printed below on its first connection.
-    """
-    https = ["service", "https"]
-    if not config.exists(https) or config.exists(https + ["certificates", "certificate"]):
-        return
-
-    from cryptography import x509
-    from cryptography.hazmat.primitives import hashes, serialization
-    from cryptography.hazmat.primitives.asymmetric import ec
-    from cryptography.x509.oid import NameOID
-
-    host = "barerouter"
-    if config.exists(["system", "host-name"]):
-        host = config.return_value(["system", "host-name"])
-
-    key = ec.generate_private_key(ec.SECP256R1())
-    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, host)])
-    # The clock of a VM on its first boot is whatever the host gave it; a day
-    # back keeps a controller a little behind from seeing a future certificate.
-    # Nothing renews the certificate, and it is trusted by its fingerprint.
-    now = datetime.datetime.utcnow()
-    builder = (
-        x509.CertificateBuilder()
-        .subject_name(name)
-        .issuer_name(name)
-        .public_key(key.public_key())
-        .serial_number(x509.random_serial_number())
-        .not_valid_before(now - datetime.timedelta(days=1))
-        .not_valid_after(now + datetime.timedelta(days=3650))
-        .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
-        .add_extension(x509.SubjectAlternativeName([x509.DNSName(host)]), critical=False)
-    )
-    cert = builder.sign(key, hashes.SHA256())
-
-    cert_der = cert.public_bytes(serialization.Encoding.DER)
-    # PKCS#8 is the one form the router reads a private key in.
-    key_der = key.private_bytes(
-        serialization.Encoding.DER,
-        serialization.PrivateFormat.PKCS8,
-        serialization.NoEncryption(),
-    )
-
-    base = ["pki", "certificate", API_CERT]
-    config.set(base + ["certificate"], value=base64.b64encode(cert_der).decode())
-    config.set(base + ["private", "key"], value=base64.b64encode(key_der).decode())
-    config.set_tag(["pki", "certificate"])
-    config.set(https + ["certificates", "certificate"], value=API_CERT)
-
-    digest = hashlib.sha256(cert_der).hexdigest().upper()
-    fingerprint = ":".join(digest[i:i + 2] for i in range(0, len(digest), 2))
-    say(f"generated the certificate of the HTTPS API, SHA-256 fingerprint {fingerprint}")
-
-
 def complete(path):
     from vyos.component_version import append_system_version
     from vyos.configtree import ConfigTree
 
     config = ConfigTree(Path(path).read_text())
-    for step in (console_kernel, api_certificate):
-        try:
-            step(config)
-        except Exception as e:
-            say(f"W: {step.__name__} failed: {e}")
+    try:
+        console_kernel(config)
+    except Exception as e:
+        say(f"W: the console device was left as seeded: {e}")
     text = config.to_string()
     Path(path).write_text(text)
 
@@ -184,19 +119,6 @@ def bind_nics(macs):
 
 
 CHECK_CONFIG = """\
-service {
-    https {
-        api {
-            keys {
-                id check {
-                    key "check"
-                }
-            }
-            rest {
-            }
-        }
-    }
-}
 system {
     console {
         device ttyS0 {
@@ -226,15 +148,8 @@ def check():
     Path(f.name).unlink()
 
     config = ConfigTree(text)
-    wanted = (
-        ["system", "console", "device", "ttyS0", "kernel"],
-        ["pki", "certificate", API_CERT, "certificate"],
-        ["pki", "certificate", API_CERT, "private", "key"],
-        ["service", "https", "certificates", "certificate"],
-    )
-    missing = [" ".join(p) for p in wanted if not config.exists(p)]
-    if missing:
-        sys.exit("E: the seed did not set: " + "; ".join(missing))
+    if not config.exists(["system", "console", "device", "ttyS0", "kernel"]):
+        sys.exit("E: the seed did not set `kernel` on the console device")
     if not re.search(r"^// vyos-config-version:", text, re.M):
         sys.exit("E: the seed left the configuration without a version footer")
 

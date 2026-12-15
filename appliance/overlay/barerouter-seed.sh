@@ -129,8 +129,7 @@ seed_context() {
     if install_config "$seeded" "$1"; then
         touch "$SEEDED_MARK"
     fi
-    # It holds the API key and, when one was generated, the private key of the
-    # API certificate.
+    # It can hold an API key.
     rm -f "$seeded"
 }
 

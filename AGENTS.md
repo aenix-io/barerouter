@@ -44,7 +44,7 @@ This file provides structured guidance for AI coding assistants and agents worki
 - `kubevirt/` - what only the KubeVirt disk has: its flavor, default configuration and containerDisk; its contract is in [`kubevirt.md`](./docs/kubevirt.md)
 - `opennebula/` - what only the OpenNebula disk has: its flavor and default configuration; its contract is in [`opennebula.md`](./docs/opennebula.md)
 - `hack/check-disk.sh` - fails when a disk shows the VyOS name in its boot entries, GRUB configuration or appliance files
-- `hack/test-opennebula-disk.sh` - boots the OpenNebula disk under QEMU with a context disk and checks the seed, the NIC names, the API certificate and that a saved change survives a reboot
+- `hack/test-opennebula-disk.sh` - boots the OpenNebula disk under QEMU with a context disk and checks the seed, the NIC names, client certificates on the API and that a saved change survives a reboot
 - `hack/test-appliance.sh` - the two ways the bootloader lock can fail open silently, and that the seed installs a NoCloud seed on every boot and an OpenNebula context once
 - `hack/check-commit-trailers.sh` - commit attribution check, the same script as in cozystack
 

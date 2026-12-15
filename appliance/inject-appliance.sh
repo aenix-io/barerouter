@@ -89,6 +89,22 @@ echo "I: checking the context seed against the image"
 # -B: importing vyos-1x as root would otherwise leave bytecode in the overlay.
 chroot "$MERGED" python3 -B /usr/local/sbin/barerouter-seed-context.py --check
 
+# The HTTPS API presents the ssl-cert package's default certificate unless the
+# configuration names another, and a controller that is not handed the
+# certificate trusts the key it sees on its first connection. That only means
+# something while every VM makes its own: live-config's ssl-cert component
+# generates the key on the first boot, when there is none yet and its state file
+# is absent. A key in the image would be every router's key, and a state file
+# without a key would leave nginx with nothing to start on.
+for baked in etc/ssl/private/ssl-cert-snakeoil.key etc/ssl/certs/ssl-cert-snakeoil.pem var/lib/live/config/ssl-cert; do
+    if [ -e "${MERGED}/${baked}" ]; then
+        echo "E: /${baked} is in the image; every router booted from it would share one key for the API" >&2
+        exit 1
+    fi
+done
+find "${MERGED}/usr/lib/live/config" "${MERGED}/lib/live/config" -maxdepth 1 -name '*-ssl-cert' -print -quit 2>/dev/null | grep -q . \
+    || { echo "E: the image has no live-config ssl-cert component; nothing would generate the key of the API" >&2; exit 1; }
+
 if [ "$PLATFORM" = opennebula ]; then
     # A zone creates the boot volume at the size the VM asks for, usually
     # larger than the image. vyos-1x ships the unit that grows the root

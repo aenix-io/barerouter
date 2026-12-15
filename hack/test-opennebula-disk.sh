@@ -5,10 +5,12 @@
 # - the configuration in USER_DATA is the one the router runs;
 # - each NIC has the name the context gives its MAC, although the NICs sit on
 #   the PCI bus in the opposite order;
-# - the HTTPS API presents a certificate the router generated for itself, and
-#   with verify-client required refuses a request without a client certificate;
-# - a change made over the API and saved survives a reboot, and so does the
-#   certificate: the seed is installed once.
+# - with verify-client required the HTTPS API answers a client certificate the
+#   CA in the seed signed, with no API key, and refuses a request without one;
+# - a change made over the API and saved survives a reboot: the seed is
+#   installed once;
+# - the certificate the API presents is the same after the reboot, since a
+#   controller that is not handed it trusts the key it saw first.
 #
 # Everything is read over the API, as a controller would: the login is locked
 # and the bootloader is too. The console is kept in a log for when a check
@@ -21,7 +23,6 @@ set -euo pipefail
 DISK="${1:?usage: test-opennebula-disk.sh <qcow2>}"
 DISK="$(cd "$(dirname "$DISK")" && pwd)/$(basename "$DISK")"
 PORT="${PORT:-8443}"
-KEY=seed-test-key
 HOST=one-router
 # ETH0 is the uplink the API is reached on; it is given the higher PCI address.
 MAC0=02:00:0a:00:02:0f
@@ -63,8 +64,9 @@ openssl x509 -req -in "${WORK}/client.csr" -CA "${WORK}/ca.crt" -CAkey "${WORK}/
   -CAcreateserial -days 2 -out "${WORK}/client.crt" 2>/dev/null
 CA_DER="$(openssl x509 -in "${WORK}/ca.crt" -outform DER | base64 | tr -d '\n')"
 
-# A configuration as a controller renders it: no MACs, no certificate of the
-# router, no version footer, and a console device without `kernel`.
+# A configuration as a controller renders it: no MACs, no key or certificate of
+# the router, no API key, no version footer, and a console device without
+# `kernel`.
 cat > "${WORK}/config.boot" <<EOF
 interfaces {
     ethernet eth0 {
@@ -92,11 +94,6 @@ protocols {
 service {
     https {
         api {
-            keys {
-                id controller {
-                    key "${KEY}"
-                }
-            }
             rest {
             }
         }
@@ -104,6 +101,7 @@ service {
             ca-certificate "controller"
             verify-client "required"
         }
+        listen-address "0.0.0.0"
     }
 }
 system {
@@ -161,10 +159,10 @@ qemu-system-x86_64 "${ACCEL[@]}" -m 2048 -smp 2 \
   -display none -monitor none -serial "file:${WORK}/console.log" &
 QEMU_PID=$!
 
-# api <endpoint> <data>, as the controller: client certificate and key.
+# api <endpoint> <data>, as the controller: a client certificate and no key.
 api() {
   curl -sk --max-time 60 --cert "${WORK}/client.crt" --key "${WORK}/client.key" \
-    --form-string "data=$2" --form-string "key=${KEY}" "https://127.0.0.1:${PORT}/$1"
+    --data-urlencode "data=$2" "https://127.0.0.1:${PORT}/$1"
 }
 # value <json of an API answer>: its data, or nothing when it did not succeed.
 value() {
@@ -213,24 +211,20 @@ print(m.group(1).lower() if m else "")' "$1" <<<"$detail"
 [ "$(mac_of eth1)" = "$MAC1" ] || fail "eth1 has the MAC $(mac_of eth1), the context gives it ${MAC1}"
 ok "each NIC has the name the context gives its MAC"
 
-subject="$(openssl s_client -connect "127.0.0.1:${PORT}" </dev/null 2>/dev/null | openssl x509 -noout -subject)"
-case "$subject" in
-  *"CN = ${HOST}"|*"CN=${HOST}") ;;
-  *) fail "the API certificate is not the router's own: ${subject}" ;;
-esac
-first="$(fingerprint)"
-grep -q "SHA-256 fingerprint ${first}" "${WORK}/console.log" || fail "the certificate served (${first}) is not the one the seed reported generating"
-ok "the API presents the certificate the router generated, ${first}"
-
 # nginx answers a missing client certificate with 400 before the API sees the
 # request; a failed handshake is as good. What must not happen is an answer.
 code="$(curl -sk --max-time 60 -o "${WORK}/noclient.out" -w '%{http_code}' \
-  --form-string 'data={"op":"showConfig","path":["system","host-name"]}' --form-string "key=${KEY}" \
+  --data-urlencode 'data={"op":"showConfig","path":["system","host-name"]}' \
   "https://127.0.0.1:${PORT}/retrieve" || true)"
-if [ "$code" = 200 ] || grep -q '"success": *true' "${WORK}/noclient.out" 2>/dev/null; then
-  fail "a request without a client certificate was answered (HTTP ${code})"
-fi
+case "$code" in
+  000) ;;
+  400) grep -q "SSL certificate" "${WORK}/noclient.out" || fail "HTTP 400 without a client certificate, but not nginx's: $(head -c 200 "${WORK}/noclient.out")" ;;
+  *) fail "a request without a client certificate was answered with HTTP ${code}" ;;
+esac
 ok "a request without a client certificate is refused (HTTP ${code})"
+
+first="$(fingerprint)"
+[ -n "$first" ] || fail "the API presented no certificate"
 
 api configure '[{"op":"set","path":["protocols","static","route","198.51.100.0/24","blackhole"]}]' | value >/dev/null \
   || fail "the API refused a configuration change"
@@ -256,6 +250,6 @@ ok "a change saved over the API survives a reboot"
 
 second="$(fingerprint)"
 [ "$second" = "$first" ] || fail "the API certificate changed over the reboot: ${first} then ${second}"
-ok "the API certificate is the same after the reboot"
+ok "the API certificate is the same after the reboot, ${first}"
 
 echo "I: the OpenNebula disk passed"
