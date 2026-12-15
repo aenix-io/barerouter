@@ -5,8 +5,8 @@ SHELL := /usr/bin/env bash
 # VYOS_BUILD_REF whose data/defaults.toml names an older kernel stops building
 # the day that kernel leaves the mirror. `make verify-pin` compares the two
 # before a build is attempted; docs/releasing.md has the bump procedure.
-VYOS_BUILD_IMAGE ?= vyos/vyos-build:rolling@sha256:482461a415e2fa05b5b1753bfa5490f6fd349585b88be6c23314867b770bb1a0
-VYOS_BUILD_REF   ?= 9536a36e32f404b7ab637953ebab74b3fac6815f
+VYOS_BUILD_IMAGE ?= vyos/vyos-build:rolling@sha256:c8731d9032d1bc686cc3d290c957ccd81a832c804b243240fe14e8f8cd1fe9bf
+VYOS_BUILD_REF   ?= c553ece590df0837eb25c9ff862bd1864afb08c0
 VYOS_MIRROR      ?= https://packages.vyos.net/repositories/rolling
 
 # What the KubeVirt disk installs on top of the ISO. Neither is in the VyOS
