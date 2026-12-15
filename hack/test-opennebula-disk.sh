@@ -12,6 +12,11 @@
 # - the certificate the API presents is the same after the reboot, since a
 #   controller that is not handed it trusts the key it saw first.
 #
+# The VM is reset once in the middle of its first boot, as a zone does to a VM
+# it restarts or migrates at the wrong moment. What that boot left half
+# written, the key of the API among it, must not keep the next one from coming
+# up.
+#
 # Everything is read over the API, as a controller would: the login is locked
 # and the bootloader is too. The console is kept in a log for when a check
 # fails.
@@ -185,8 +190,25 @@ qemu-system-x86_64 "${ACCEL[@]}" -m "$MEM" -smp 1 \
   -device "${NIC_MODEL},netdev=wan,mac=${MAC0},addr=0x9" \
   -netdev "user,id=lan,net=192.0.2.0/24,restrict=on" \
   -device "${NIC_MODEL},netdev=lan,mac=${MAC1},addr=0x8" \
-  -display none -monitor none -serial "file:${WORK}/console.log" &
+  -display none -monitor "unix:${WORK}/monitor,server,nowait" -serial "file:${WORK}/console.log" &
 QEMU_PID=$!
+
+# The reset lands where the seed starts: live-config has just written the key
+# of the API and nothing has flushed it yet.
+echo "I: waiting to reset the VM in the middle of its first boot"
+deadline=$((SECONDS + BOOT_TIMEOUT))
+until grep -a -q "Starting.*Seed the router" "${WORK}/console.log" 2>/dev/null; do
+  kill -0 "$QEMU_PID" 2>/dev/null || fail "QEMU exited before the seed started"
+  [ "$SECONDS" -lt "$deadline" ] || fail "the seed did not start within ${BOOT_TIMEOUT}s"
+  sleep 0.2
+done
+python3 -c '
+import socket, sys
+s = socket.socket(socket.AF_UNIX)
+s.connect(sys.argv[1])
+s.recv(4096)
+s.sendall(b"system_reset\n")
+s.recv(4096)' "${WORK}/monitor" || fail "could not reset the VM"
 
 # api <endpoint> <data> [timeout], as the controller: a client certificate and
 # no key. A commit on the smallest VM takes minutes, not seconds.
@@ -221,7 +243,7 @@ fingerprint() {
     | openssl x509 -noout -fingerprint -sha256 | sed 's/^.*=//'
 }
 
-echo "I: waiting for the first boot"
+echo "I: waiting for the boot after the reset"
 wait_api
 
 got="$(api retrieve '{"op":"showConfig","path":["system","host-name"]}' | value)"

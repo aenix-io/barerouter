@@ -34,12 +34,32 @@ MNT=/run/barerouter-seed
 # whose configuration is gone is a disk to seed again.
 SEEDED_MARK=$CONFIG_DIR/.barerouter-seeded
 
+# The key and certificate the HTTPS API presents unless the configuration names
+# another. live-config generates them on the first boot and records that it
+# did. A VM reset in that first minute comes back with the record and with both
+# files empty, since nothing had flushed them: live-config then never tries
+# again, nginx cannot start, and the API stays down for good. So an empty file
+# is generated here, and what is there is flushed before anything relies on it.
+ensure_api_key() {
+    key=/etc/ssl/private/ssl-cert-snakeoil.key
+    cert=/etc/ssl/certs/ssl-cert-snakeoil.pem
+    if [ ! -s "$key" ] || [ ! -s "$cert" ]; then
+        if make-ssl-cert generate-default-snakeoil --force-overwrite >/dev/null 2>&1; then
+            log "the key of the HTTPS API was missing or empty; generated it"
+        else
+            log "E: the key of the HTTPS API is missing and could not be generated"
+        fi
+    fi
+    sync "$key" "$cert" 2>/dev/null || true
+}
+
 # install_config <file> <device>
 install_config() {
     mkdir -p "$CONFIG_DIR"
     if cp "$1" "$CONFIG_DIR/config.boot"; then
         chgrp vyattacfg "$CONFIG_DIR/config.boot" 2>/dev/null || true
         chmod 0660 "$CONFIG_DIR/config.boot"
+        sync "$CONFIG_DIR/config.boot" 2>/dev/null || true
         log "installed config.boot from $2"
         return 0
     fi
@@ -62,7 +82,9 @@ seed_nocloud() {
 }
 
 seed_context() {
-    if [ -e "$SEEDED_MARK" ]; then
+    # The mark alone is not enough: a reset right after the first seed can
+    # leave it next to a configuration that never reached the disk.
+    if [ -e "$SEEDED_MARK" ] && [ -s "$CONFIG_DIR/config.boot" ]; then
         log "already seeded; keeping the saved config"
         return
     fi
@@ -128,10 +150,13 @@ seed_context() {
 
     if install_config "$seeded" "$1"; then
         touch "$SEEDED_MARK"
+        sync "$CONFIG_DIR" 2>/dev/null || true
     fi
     # It can hold an API key.
     rm -f "$seeded"
 }
+
+ensure_api_key
 
 NOCLOUD=$(blkid -L cidata 2>/dev/null) || NOCLOUD=""
 CONTEXT=""

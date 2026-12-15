@@ -236,5 +236,15 @@ sort_grub_inodes() {
 }
 sort_grub_inodes "$GRUB_CFG_D"
 
+# A VM reset in its first minute, which a zone does when it restarts or moves
+# one at the wrong moment, left the files that boot had just written at zero
+# length: ext4 commits a file's name before its data. Among them was the key of
+# the HTTPS API, next to the record that says it was generated, and the router
+# never served the API again. Journalling the data as well commits both
+# together; a router writes too little to its root for the cost to matter.
+tune2fs -o journal_data "${LOOP}p3" >/dev/null
+tune2fs -l "${LOOP}p3" | grep -q '^Default mount options:.*journal_data' \
+    || { echo "E: the root filesystem did not take data journalling" >&2; exit 1; }
+
 sync
 echo "I: appliance injection complete"
