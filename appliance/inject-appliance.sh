@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Turn the barerouter disk into the KubeVirt appliance: NoCloud config seed,
+# Turn the barerouter disk into the appliance of one platform: config seed,
 # guest agent, config report and a locked bootloader.
 #
 # Runs INSIDE the privileged vyos-build container (see hack/build-disk.sh), as
@@ -15,9 +15,10 @@
 # assembles at boot and works inside it. The squashfs is never rebuilt.
 set -euo pipefail
 
-RAW="${1:?usage: inject-appliance.sh <raw image> <overlay dir> <deb dir>}"
+RAW="${1:?usage: inject-appliance.sh <raw image> <overlay dir> <deb dir> <platform>}"
 OVERLAY_DIR="${2:?}"
 DEB_DIR="${3:?}"
+PLATFORM="${4:?}"
 
 # The one regex that has to keep matching upstream's menuentry line shape lives
 # in its own file so hack/test-appliance.sh exercises this exact program
@@ -74,10 +75,30 @@ chroot "$MERGED" sh -c 'command -v qemu-ga >/dev/null' \
 
 echo "I: installing the appliance seed and baked configuration"
 install -m 0755 "${OVERLAY_DIR}/barerouter-seed.sh" "${MERGED}/usr/local/sbin/barerouter-seed.sh"
+install -m 0755 "${OVERLAY_DIR}/barerouter-seed-context.py" "${MERGED}/usr/local/sbin/barerouter-seed-context.py"
 install -m 0644 "${OVERLAY_DIR}/barerouter-seed.service" "${MERGED}/etc/systemd/system/barerouter-seed.service"
 install -d "${MERGED}/etc/systemd/system/vyos.target.wants"
 ln -sf /etc/systemd/system/barerouter-seed.service \
     "${MERGED}/etc/systemd/system/vyos.target.wants/barerouter-seed.service"
+
+# What the seed does to a configuration from an OpenNebula context is done
+# through vyos-1x's own modules, and at boot a step that no longer works is a
+# warning on the console and a router without it. Run here, against the
+# vyos-1x this image holds, an upstream change fails the build instead.
+echo "I: checking the context seed against the image"
+# -B: importing vyos-1x as root would otherwise leave bytecode in the overlay.
+chroot "$MERGED" python3 -B /usr/local/sbin/barerouter-seed-context.py --check
+
+if [ "$PLATFORM" = opennebula ]; then
+    # A zone creates the boot volume at the size the VM asks for, usually
+    # larger than the image. vyos-1x ships the unit that grows the root
+    # partition into it and leaves it disabled, and there is no cloud-init here
+    # to do it instead.
+    resize=root-partition-auto-resize.service
+    resize_unit=$(find "${MERGED}/usr/lib/systemd/system" "${MERGED}/lib/systemd/system" -maxdepth 1 -name "$resize" -print -quit 2>/dev/null)
+    [ -n "$resize_unit" ] || { echo "E: the image has no ${resize}; the root partition would never grow" >&2; exit 1; }
+    ln -sf "${resize_unit#"$MERGED"}" "${MERGED}/etc/systemd/system/vyos.target.wants/${resize}"
+fi
 
 # The other half of the seed: say what vyos-router made of the configuration.
 # A rejected config.boot reaches the console as the single line "Configuration

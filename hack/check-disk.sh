@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fail when the KubeVirt disk shows the VyOS name where a user sees it.
+# Fail when a platform disk shows the VyOS name where a user sees it.
 #
 # check-branding.sh reads the ISO. The disk adds what build-vyos-image --reuse-iso
 # writes when it installs that ISO, the EFI boot entry and the GRUB configuration,
@@ -46,7 +46,7 @@ while IFS= read -r f; do
   while IFS= read -r hit; do
     report "${f#"${WORK}/root/"}:${hit}"
   done < <(grep -n 'VyOS' "$f" | grep -v -E '^[0-9]+:[[:space:]]*#|Copyright' || true)
-done < <(find "${WORK}/root/boot" -type f \( -name '*.cfg' -o -name '*.service' -o -name '*.sh' -o -name 'config.boot*' \) 2>/dev/null)
+done < <(find "${WORK}/root/boot" -type f \( -name '*.cfg' -o -name '*.service' -o -name '*.sh' -o -name '*.py' -o -name 'config.boot*' \) 2>/dev/null)
 if [ "$checked" -lt 3 ]; then
   report "only ${checked} GRUB and appliance files found on the root partition; nothing meaningful was checked"
 fi

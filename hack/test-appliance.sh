@@ -100,13 +100,34 @@ else
   failed=1
 fi
 
-# The disk's baked configuration replaces the image's own default, so it has to
+# A disk's baked configuration replaces the image's own default, so it has to
 # carry the debranded login itself; the chroot hook never sees this file.
-BAKED="${REPO_ROOT}/kubevirt/overlay/config.boot.default"
-if grep -q -E '^[[:space:]]+user admin \{$' "$BAKED" && ! grep -q -E 'user vyos \{' "$BAKED"; then
-  echo "ok: the baked configuration's login is admin"
+for platform in kubevirt opennebula; do
+  BAKED="${REPO_ROOT}/${platform}/overlay/config.boot.default"
+  if grep -q -E '^[[:space:]]+user admin \{$' "$BAKED" && ! grep -q -E 'user vyos \{' "$BAKED"; then
+    echo "ok: the baked ${platform} configuration's login is admin"
+  else
+    echo "FAIL: ${BAKED} does not define the admin login, or still defines vyos" >&2
+    failed=1
+  fi
+done
+
+# The seed installs a NoCloud seed on every boot and an OpenNebula context once.
+# Each platform's controller is built on its half (docs/kubevirt.md,
+# docs/opennebula.md), and a marker that leaked into the NoCloud path, or was
+# dropped from the context one, would change it without a single failing boot.
+nocloud="$(sed -n '/^seed_nocloud() {$/,/^}$/p' "$SEED")"
+context="$(sed -n '/^seed_context() {$/,/^}$/p' "$SEED")"
+if [ -n "$nocloud" ] && ! grep -q 'SEEDED_MARK' <<<"$nocloud"; then
+  echo "ok: a NoCloud seed is installed on every boot"
 else
-  echo "FAIL: ${BAKED} does not define the admin login, or still defines vyos" >&2
+  echo "FAIL: seed_nocloud is missing from ${SEED} or reads the once-only marker" >&2
+  failed=1
+fi
+if grep -q 'if \[ -e .*SEEDED_MARK' <<<"$context" && grep -q 'touch .*SEEDED_MARK' <<<"$context"; then
+  echo "ok: an OpenNebula context is installed once"
+else
+  echo "FAIL: seed_context in ${SEED} does not check and set the once-only marker" >&2
   failed=1
 fi
 

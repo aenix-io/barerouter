@@ -9,7 +9,7 @@ VYOS_BUILD_IMAGE ?= vyos/vyos-build:rolling@sha256:c8731d9032d1bc686cc3d290c957c
 VYOS_BUILD_REF   ?= c553ece590df0837eb25c9ff862bd1864afb08c0
 VYOS_MIRROR      ?= https://packages.vyos.net/repositories/rolling
 
-# What the KubeVirt disk installs on top of the ISO. Neither is in the VyOS
+# What a disk installs on top of the ISO, whatever its platform. Neither is in the VyOS
 # repository, so both come from the Debian pool, pinned by digest. A `+deb12uN`
 # version is a security-update stream and leaves the pool once superseded; the
 # digest check then fails the build rather than taking whatever is there.
@@ -24,18 +24,22 @@ VERSION ?= 0.0.0-dev
 ARCH    ?= amd64
 OUT     ?= _out
 
+# The platform a disk is built for: kubevirt or opennebula.
+PLATFORM ?= kubevirt
+
 ISO        := $(OUT)/barerouter-$(VERSION)-$(ARCH).iso
-DISK       := $(OUT)/barerouter-$(VERSION)-kubevirt-$(ARCH).qcow2
+DISK       := $(OUT)/barerouter-$(VERSION)-$(PLATFORM)-$(ARCH).qcow2
 DISK_IMAGE ?= ghcr.io/aenix-io/barerouter/kubevirt-disk
 
-export VYOS_BUILD_IMAGE VYOS_BUILD_REF VYOS_MIRROR VERSION ARCH OUT KUBEVIRT_DEB_URLS KUBEVIRT_DEB_SHA256
+export VYOS_BUILD_IMAGE VYOS_BUILD_REF VYOS_MIRROR VERSION ARCH OUT PLATFORM KUBEVIRT_DEB_URLS KUBEVIRT_DEB_SHA256
 
-.PHONY: iso disk disk-image check check-disk test-hook verify-pin lint clean
+.PHONY: iso disk disk-image check check-disk test-disk test-hook verify-pin lint clean
 
 iso: verify-pin test-hook
 	hack/build-iso.sh
 
-# Built from the ISO and the tree `make iso` left in $(OUT); run after it.
+# Built from the ISO and the tree `make iso` left in $(OUT); run after it, once
+# for each PLATFORM.
 disk:
 	hack/build-disk.sh
 
@@ -43,7 +47,7 @@ disk:
 # only built, into the local docker.
 disk-image:
 	docker buildx build -f kubevirt/Dockerfile \
-		--build-arg DISK=$(notdir $(DISK)) \
+		--build-arg DISK=barerouter-$(VERSION)-kubevirt-$(ARCH).qcow2 \
 		-t $(DISK_IMAGE):$(VERSION) \
 		--metadata-file $(OUT)/disk-image.json \
 		$(if $(PUSH),--push,--load) \
@@ -57,6 +61,11 @@ check:
 check-disk:
 	TMPDIR=$(abspath $(OUT)) hack/check-disk.sh $(DISK)
 
+# Boots the OpenNebula disk under QEMU with a context disk and checks what a
+# controller relies on. Needs qemu-system-x86_64 and an ISO 9660 writer.
+test-disk:
+	hack/test-opennebula-disk.sh $(OUT)/barerouter-$(VERSION)-opennebula-$(ARCH).qcow2
+
 test-hook:
 	hack/test-debrand-hook.sh
 
@@ -65,7 +74,7 @@ verify-pin:
 
 lint:
 	shellcheck hack/*.sh appliance/*.sh appliance/overlay/*.sh
-	python3 -m py_compile hack/*.py debrand/chroot/*.chroot
+	python3 -m py_compile hack/*.py appliance/overlay/*.py debrand/chroot/*.chroot
 
 clean:
 	rm -rf $(OUT)

@@ -1,0 +1,11 @@
+# build-vyos-image flavor for the OpenNebula disk. As with the KubeVirt one it
+# is only ever used with --reuse-iso, so only the disk format, its size and the
+# boot console have any effect. The size is the least a zone can make the boot
+# volume; the root partition grows into whatever the volume really is.
+image_format = ["qcow2"]
+disk_size = 10
+
+[boot_settings]
+console_type = "ttyS"
+console_num = "0"
+console_speed = "115200"

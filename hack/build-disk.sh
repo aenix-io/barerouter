@@ -1,23 +1,30 @@
 #!/usr/bin/env bash
-# Build the KubeVirt disk from the ISO hack/build-iso.sh produced.
+# Build the disk of one platform, PLATFORM=kubevirt or opennebula, from the ISO
+# hack/build-iso.sh produced.
 #
 # build-vyos-image --reuse-iso installs the ISO onto a disk without running
 # live-build again, and appliance/inject-appliance.sh then adds the appliance:
-# the NoCloud config seed, the guest agent, the config report and the locked
-# bootloader. The ISO itself is left untouched and is published as it is.
+# the config seed, the guest agent, the config report and the locked
+# bootloader, with the platform's own files from <platform>/overlay on top. The
+# ISO itself is left untouched and is published as it is.
 set -euo pipefail
 
 : "${VYOS_BUILD_IMAGE:?}" "${VERSION:?}" "${ARCH:?}" "${OUT:?}"
 : "${KUBEVIRT_DEB_URLS:?}" "${KUBEVIRT_DEB_SHA256:?}"
+PLATFORM="${PLATFORM:-kubevirt}"
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="${REPO_ROOT}/${OUT}/vyos-build"
 DEST="${REPO_ROOT}/${OUT}"
 ISO="${DEST}/barerouter-${VERSION}-${ARCH}.iso"
-NAME="barerouter-${VERSION}-kubevirt-${ARCH}"
+NAME="barerouter-${VERSION}-${PLATFORM}-${ARCH}"
 
 if [ ! -f "$ISO" ]; then
   echo "E: ${ISO} is missing; run make iso first" >&2
+  exit 1
+fi
+if [ ! -f "${REPO_ROOT}/${PLATFORM}/flavor.toml" ]; then
+  echo "E: no ${PLATFORM}/flavor.toml; PLATFORM is kubevirt or opennebula" >&2
   exit 1
 fi
 if [ ! -d "${WORK}/.git" ]; then
@@ -42,14 +49,14 @@ for i in "${!urls[@]}"; do
   echo "${sums[$i]}  ${deb}" | sha256sum -c -
 done
 
-cp "${REPO_ROOT}/kubevirt/flavor.toml" "${WORK}/data/build-flavors/kubevirt.toml"
+cp "${REPO_ROOT}/${PLATFORM}/flavor.toml" "${WORK}/data/build-flavors/${PLATFORM}.toml"
 cp "$ISO" "${WORK}/barerouter.iso"
 # What every disk carries is in appliance/, and the platform adds its own files
 # to the same overlay.
 rm -rf "${WORK}/appliance"
 mkdir -p "${WORK}/appliance"
 cp -r "${REPO_ROOT}/appliance/overlay" "${REPO_ROOT}/appliance/inject-appliance.sh" "${REPO_ROOT}/appliance/grub-unrestrict.sed" "${WORK}/appliance/"
-cp -r "${REPO_ROOT}/kubevirt/overlay/." "${WORK}/appliance/overlay/"
+cp -r "${REPO_ROOT}/${PLATFORM}/overlay/." "${WORK}/appliance/overlay/"
 
 docker run --rm -i \
   --privileged \
@@ -64,23 +71,24 @@ docker run --rm -i \
       --build-type development \
       --version "$2" \
       --reuse-iso /vyos/barerouter.iso \
-      kubevirt
+      "$3"
     raw="$(find /vyos/build -maxdepth 1 -name "*.raw" -print -quit)"
     [ -n "$raw" ] || { echo "E: build-vyos-image produced no raw image" >&2; exit 1; }
-    sudo /vyos/appliance/inject-appliance.sh "$raw" /vyos/appliance/overlay /vyos/kubevirt-debs
-    sudo qemu-img convert -f raw -O qcow2 "$raw" /vyos/build/kubevirt.qcow2
+    sudo /vyos/appliance/inject-appliance.sh "$raw" /vyos/appliance/overlay /vyos/kubevirt-debs "$3"
+    sudo qemu-img convert -f raw -O qcow2 "$raw" /vyos/build/disk.qcow2
     sudo chown -R "$(id -u):$(id -g)" .
     # The packages the disk adds to the ISO, for its sources manifest.
     for deb in /vyos/kubevirt-debs/*.deb; do
       dpkg-deb --show --showformat "\${Package}\t\${Version}\t\${source:Package}\t\${source:Version}\n" "$deb"
-    done > /vyos/build/kubevirt-packages.tsv
-  ' -- "$ARCH" "$VERSION"
+    done > /vyos/build/disk-packages.tsv
+  ' -- "$ARCH" "$VERSION" "$PLATFORM"
 
-mv -f "${WORK}/build/kubevirt.qcow2" "${DEST}/${NAME}.qcow2"
+mv -f "${WORK}/build/disk.qcow2" "${DEST}/${NAME}.qcow2"
 python3 "${REPO_ROOT}/hack/disk-manifest.py" \
   "${DEST}/barerouter-${VERSION}-${ARCH}.sources.md" \
-  "${WORK}/build/kubevirt-packages.tsv" \
+  "${WORK}/build/disk-packages.tsv" \
   "${DEST}/${NAME}.sources.md" \
-  "$VERSION"
+  "$VERSION" \
+  "$PLATFORM"
 (cd "$DEST" && sha256sum "${NAME}.qcow2" > "${NAME}.qcow2.sha256")
 echo "I: ${DEST}/${NAME}.qcow2"

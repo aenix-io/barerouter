@@ -1,52 +1,155 @@
 #!/bin/sh
-# Install the per-instance VyOS configuration from the NoCloud seed disk before
+# Install the per-instance router configuration from the seed disk before
 # vyos-router loads it.
 #
-# This replaces cloud-init, which this appliance does not ship. The chart's whole
-# use of cloud-init was one `write_files` entry placing config.boot; none of the
-# VyOS cloud-init modules were used (see the cloudInitUserData helper in
-# cozystack's site-router chart). Since the image carries no cloud-init and
-# VyOS's fork is only in a repository that is not public, reproducing that one
-# file copy here removes the dependency instead of working around it.
+# This replaces cloud-init, which this appliance does not ship: its fork for
+# this router is only in a repository that is not public, and the one thing a
+# platform used it for was placing config.boot. Two kinds of seed disk are read,
+# and which one is attached decides how the seed behaves.
 #
-# KubeVirt renders `cloudInitNoCloud.secretRef` into an ISO labelled `cidata`
-# whose `user-data` is the Secret's userdata verbatim, so that file IS the
-# config.boot to install — it carries the controller's API token and is therefore
-# per-instance, which is why it cannot be baked into the image.
+# NoCloud, the disk labelled `cidata` that KubeVirt renders from
+# `cloudInitNoCloud.secretRef`. Its `user-data` is the Secret's userdata
+# verbatim, so that file IS the config.boot to install. It is installed again on
+# every boot: the engine that drives a KubeVirt gateway keeps the desired state
+# itself and counts on a reboot putting the gateway back on its seed.
 #
-# Never fails the boot. A gateway that comes up on its baked default config is
+# OpenNebula, the context disk labelled `CONTEXT`, whose context.sh carries the
+# config.boot in USER_DATA. It is installed on the first boot only. There the
+# controller configures the router over the API and saves it, and the saved
+# configuration is the state: installing the seed again would undo every route
+# and NAT rule applied since the VM was created.
+#
+# Either way the configuration carries the controller's API credentials and is
+# therefore per-instance, which is why it cannot be baked into the image.
+#
+# Never fails the boot. A router that comes up on its baked default config is
 # reachable over the serial console and can be diagnosed; one held in a failed
-# unit is not, and the tunnel is down either way.
+# unit is not, and it is unreachable either way.
 set -u
 log() { echo "barerouter-seed: $*" > /dev/console 2>&1; }
 
-DEV=$(blkid -L cidata 2>/dev/null) || DEV=""
-if [ -z "$DEV" ]; then
-    log "no disk labelled cidata; leaving the baked default config in place"
-    exit 0
-fi
-
+CONFIG_DIR=/opt/vyatta/etc/config
 MNT=/run/barerouter-seed
-mkdir -p "$MNT"
-if ! mount -o ro "$DEV" "$MNT" 2>/dev/null; then
-    log "E: found $DEV but could not mount it; config not seeded"
-    exit 0
-fi
+# Next to the configuration it speaks for, so the two share a lifetime: a disk
+# whose configuration is gone is a disk to seed again.
+SEEDED_MARK=$CONFIG_DIR/.barerouter-seeded
 
-if [ -s "$MNT/user-data" ]; then
-    mkdir -p /opt/vyatta/etc/config
-    if cp "$MNT/user-data" /opt/vyatta/etc/config/config.boot; then
-        chgrp vyattacfg /opt/vyatta/etc/config/config.boot 2>/dev/null || true
-        chmod 0660 /opt/vyatta/etc/config/config.boot
-        log "installed config.boot from $DEV"
-    else
-        log "E: copy from $DEV failed; config not seeded"
+# install_config <file> <device>
+install_config() {
+    mkdir -p "$CONFIG_DIR"
+    if cp "$1" "$CONFIG_DIR/config.boot"; then
+        chgrp vyattacfg "$CONFIG_DIR/config.boot" 2>/dev/null || true
+        chmod 0660 "$CONFIG_DIR/config.boot"
+        log "installed config.boot from $2"
+        return 0
     fi
-else
-    log "E: $DEV carries no non-empty user-data; config not seeded"
+    log "E: copy from $2 failed; config not seeded"
+    return 1
+}
+
+seed_nocloud() {
+    mkdir -p "$MNT"
+    if ! mount -o ro "$1" "$MNT" 2>/dev/null; then
+        log "E: found $1 but could not mount it; config not seeded"
+        return
+    fi
+    if [ -s "$MNT/user-data" ]; then
+        install_config "$MNT/user-data" "$1"
+    else
+        log "E: $1 carries no non-empty user-data; config not seeded"
+    fi
+    umount "$MNT" 2>/dev/null || true
+}
+
+seed_context() {
+    if [ -e "$SEEDED_MARK" ]; then
+        log "already seeded; keeping the saved config"
+        return
+    fi
+
+    mkdir -p "$MNT"
+    if ! mount -o ro "$1" "$MNT" 2>/dev/null; then
+        log "E: found $1 but could not mount it; config not seeded"
+        return
+    fi
+    ctx="$MNT/context.sh"
+    if [ ! -s "$ctx" ]; then
+        log "E: $1 carries no context.sh; config not seeded"
+        umount "$MNT" 2>/dev/null || true
+        return
+    fi
+
+    # The values are read, the file is never sourced. one-context sources it,
+    # which runs whatever the context happens to contain, and nothing here needs
+    # the rest of it. OpenNebula writes each value single-quoted on one line, and
+    # a base64 payload has no quote to end the match early.
+    encoding=$(sed -n "s/^USERDATA_ENCODING='\(.*\)'\$/\1/p" "$ctx")
+    payload=$(sed -n "s/^USER_DATA='\(.*\)'\$/\1/p" "$ctx")
+    nics=/run/barerouter-seed.nics
+    grep '^ETH[0-9][0-9]*_MAC=' "$ctx" > "$nics" 2>/dev/null || : > "$nics"
+    umount "$MNT" 2>/dev/null || true
+
+    if [ -z "$payload" ]; then
+        log "E: context.sh carries no USER_DATA; config not seeded"
+        return
+    fi
+    seeded=/run/barerouter-seed.config
+    umask 077
+    case "$encoding" in
+        base64) printf '%s' "$payload" | base64 -d > "$seeded" 2>/dev/null ;;
+        '')     printf '%s\n' "$payload" > "$seeded" ;;
+        *)      log "E: unsupported USERDATA_ENCODING '$encoding'; config not seeded"
+                return ;;
+    esac
+    if [ ! -s "$seeded" ]; then
+        log "E: USER_DATA decoded to nothing; config not seeded"
+        return
+    fi
+
+    # USER_DATA has to be a config.boot. A platform that wraps user-data into a
+    # cloud-init MIME archive for its ordinary instances must not do it for the
+    # router: installed here, the archive leaves vyos-router with a file it
+    # cannot parse and the guest with no network at all.
+    if ! head -c 512 "$seeded" | grep -qE '^[a-z-]+ \{'; then
+        log "E: USER_DATA is not a router configuration (got $(head -c 40 "$seeded" | tr -d '\n')); config not seeded"
+        return
+    fi
+
+    # What only the VM can add: see barerouter-seed-context.py. When it fails
+    # the configuration is installed as the controller rendered it.
+    if /usr/local/sbin/barerouter-seed-context.py "$seeded" "$nics" > /run/barerouter-seed.report 2>&1; then
+        :
+    else
+        log "W: could not complete the configuration; installing it as rendered"
+    fi
+    while IFS= read -r line; do
+        log "$line"
+    done < /run/barerouter-seed.report
+
+    if install_config "$seeded" "$1"; then
+        touch "$SEEDED_MARK"
+    fi
+    # It holds the API key and, when one was generated, the private key of the
+    # API certificate.
+    rm -f "$seeded"
+}
+
+NOCLOUD=$(blkid -L cidata 2>/dev/null) || NOCLOUD=""
+CONTEXT=""
+if [ -z "$NOCLOUD" ]; then
+    CONTEXT=$(blkid -L CONTEXT 2>/dev/null) || CONTEXT=""
 fi
 
-umount "$MNT" 2>/dev/null || true
+if [ -n "$NOCLOUD" ]; then
+    seed_nocloud "$NOCLOUD"
+elif [ -n "$CONTEXT" ]; then
+    seed_context "$CONTEXT"
+    # The diagnostics disk below is KubeVirt's; saying it is absent on every
+    # boot of an OpenNebula VM would only be noise on its console.
+    exit 0
+else
+    log "no disk labelled cidata or CONTEXT; leaving the baked default config in place"
+fi
 
 # Optional diagnostics, on their own disk so that a broken payload here cannot
 # touch the configuration above. The chart attaches it only when the platform or
