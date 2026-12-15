@@ -1,6 +1,6 @@
 # Releasing
 
-A release is a tag `vX.Y.Z` on `main`. Pushing it runs `.github/workflows/release.yml`, which builds the image from that commit, runs the branding check, and publishes the GitHub release with every artifact of that one build: the ISO, its `.sha256`, both SBOMs, the package list and the sources manifest. A release is never assembled from artifacts of different runs, because the image content is not a function of the commit alone (see below).
+A release is a tag `vX.Y.Z` on `main`. Pushing it runs `.github/workflows/release.yml`, which builds the image from that commit, runs the branding check, and publishes the GitHub release with every artifact of that one build: the ISO, its `.sha256`, both SBOMs, the package list and the sources manifest, and the KubeVirt and OpenNebula disks with theirs. A release is never assembled from artifacts of different runs, because the image content is not a function of the commit alone (see below).
 
 ## What pins what
 
@@ -25,6 +25,8 @@ The container digest moves the same way: read the digest of `vyos/vyos-build:rol
 2. Tag `main` for the image: `git tag -s vX.Y.Z -m vX.Y.Z`, and push the tag. The engine is tagged on its own, see [The engine module](#the-engine-module).
 3. `release.yml` publishes the release. If it fails after the build, fix the cause and re-run the workflow for the same tag; do not move the tag.
 
+A tag with a pre-release suffix, `vX.Y.Z-alpha.N`, goes the same way and is published as a pre-release that never becomes `latest`. It is for trying an image where it will run before the change is merged, so it may be put on the branch of a pull request instead of `main`. Nothing should be left depending on it: the release that follows is tagged on `main` after the merge.
+
 A tag can stop being rebuildable: once the mirror drops the kernel its pin names, re-running `release.yml` for it fails. The published release stays as it is; a new release moves the pin.
 
 ## The engine module
@@ -43,7 +45,7 @@ The packages are not pinned, so the release build can install a vyos-1x whose co
 
 Every image is a collection of GPL-licensed packages, so a release has to make their corresponding source available to anyone who receives the image. barerouter does it in two parts.
 
-- **Pointers, published with the release.** `.sources.md` links every Debian source package to its exact version on snapshot.debian.org, which Debian never removes. For the packages VyOS builds, `.vyos-build.tar.gz` carries the vyos-build tree the image was built from, with every package-build definition, patch and kernel configuration, and `.refs.lock` resolves every upstream repository and reference in it to the commit it named on the day of the build. The KubeVirt disk's `.sources.md` adds the two Debian packages it installs and points at this repository's tag for the rest.
+- **Pointers, published with the release.** `.sources.md` links every Debian source package to its exact version on snapshot.debian.org, which Debian never removes. For the packages VyOS builds, `.vyos-build.tar.gz` carries the vyos-build tree the image was built from, with every package-build definition, patch and kernel configuration, and `.refs.lock` resolves every upstream repository and reference in it to the commit it named on the day of the build. The `.sources.md` of the KubeVirt disk and of the OpenNebula disk each add the two Debian packages the disk installs and point at this repository's tag for the rest.
 - **A written offer.** For what is only pointed to, GPLv2 section 3(b) needs an offer, valid for three years from each release, to give any third party the complete corresponding source for no more than the cost of performing the distribution. The offer is in `debrand/NOTICE.image`, which the image carries at `/usr/share/vyos/EULA`, and the release job refuses to publish while it is missing.
 
 Whoever gives the offer has to be able to honour it for three years, including when an upstream has since deleted a commit the lock names. Moving to a full source archive removes that dependency: fetch every repository in `.refs.lock` at its commit, the kernel tarball, and the sources the package-build scripts download themselves, and publish them with the release. The lock and the tree are the input for that; nothing else in the build has to change.

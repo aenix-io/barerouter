@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Turn the barerouter disk into the KubeVirt appliance: NoCloud config seed,
+# Turn the barerouter disk into the appliance of one platform: config seed,
 # guest agent, config report and a locked bootloader.
 #
 # Runs INSIDE the privileged vyos-build container (see hack/build-disk.sh), as
@@ -15,12 +15,13 @@
 # assembles at boot and works inside it. The squashfs is never rebuilt.
 set -euo pipefail
 
-RAW="${1:?usage: inject-appliance.sh <raw image> <overlay dir> <deb dir>}"
+RAW="${1:?usage: inject-appliance.sh <raw image> <overlay dir> <deb dir> <platform>}"
 OVERLAY_DIR="${2:?}"
 DEB_DIR="${3:?}"
+PLATFORM="${4:?}"
 
 # The one regex that has to keep matching upstream's menuentry line shape lives
-# in its own file so hack/grub-unrestrict.bats exercises this exact program
+# in its own file so hack/test-appliance.sh exercises this exact program
 # rather than a copy of it.
 UNRESTRICT_SED="$(dirname "$0")/grub-unrestrict.sed"
 [ -f "$UNRESTRICT_SED" ] || { echo "E: $UNRESTRICT_SED not found" >&2; exit 1; }
@@ -74,10 +75,54 @@ chroot "$MERGED" sh -c 'command -v qemu-ga >/dev/null' \
 
 echo "I: installing the appliance seed and baked configuration"
 install -m 0755 "${OVERLAY_DIR}/barerouter-seed.sh" "${MERGED}/usr/local/sbin/barerouter-seed.sh"
+install -m 0755 "${OVERLAY_DIR}/barerouter-seed-context.py" "${MERGED}/usr/local/sbin/barerouter-seed-context.py"
 install -m 0644 "${OVERLAY_DIR}/barerouter-seed.service" "${MERGED}/etc/systemd/system/barerouter-seed.service"
 install -d "${MERGED}/etc/systemd/system/vyos.target.wants"
 ln -sf /etc/systemd/system/barerouter-seed.service \
     "${MERGED}/etc/systemd/system/vyos.target.wants/barerouter-seed.service"
+
+# What the seed does to a configuration from an OpenNebula context is done
+# through vyos-1x's own modules, and at boot a step that no longer works is a
+# warning on the console and a router without it. Run here, against the
+# vyos-1x this image holds, an upstream change fails the build instead.
+# The version footer the seed gives a configuration that has none, computed
+# here by the image's own vyos-1x: see FOOTER in barerouter-seed-context.py.
+install -d "${MERGED}/usr/local/share/barerouter"
+chroot "$MERGED" python3 -B -c 'from vyos.component_version import add_system_version; add_system_version()' \
+    | sed '/./,$!d' > "${MERGED}/usr/local/share/barerouter/config-version"
+grep -q '^// vyos-config-version: "..*"$' "${MERGED}/usr/local/share/barerouter/config-version" \
+    || { echo "E: vyos-1x printed no configuration version footer" >&2; exit 1; }
+
+echo "I: checking the context seed against the image"
+# -B: importing vyos-1x as root would otherwise leave bytecode in the overlay.
+chroot "$MERGED" python3 -B /usr/local/sbin/barerouter-seed-context.py --check
+
+# The HTTPS API presents the ssl-cert package's default certificate unless the
+# configuration names another, and a controller that is not handed the
+# certificate trusts the key it sees on its first connection. That only means
+# something while every VM makes its own: live-config's ssl-cert component
+# generates the key on the first boot, when there is none yet and its state file
+# is absent. A key in the image would be every router's key, and a state file
+# without a key would leave nginx with nothing to start on.
+for baked in etc/ssl/private/ssl-cert-snakeoil.key etc/ssl/certs/ssl-cert-snakeoil.pem var/lib/live/config/ssl-cert; do
+    if [ -e "${MERGED}/${baked}" ]; then
+        echo "E: /${baked} is in the image; every router booted from it would share one key for the API" >&2
+        exit 1
+    fi
+done
+find "${MERGED}/usr/lib/live/config" "${MERGED}/lib/live/config" -maxdepth 1 -name '*-ssl-cert' -print -quit 2>/dev/null | grep -q . \
+    || { echo "E: the image has no live-config ssl-cert component; nothing would generate the key of the API" >&2; exit 1; }
+
+if [ "$PLATFORM" = opennebula ]; then
+    # A zone creates the boot volume at the size the VM asks for, usually
+    # larger than the image. vyos-1x ships the unit that grows the root
+    # partition into it and leaves it disabled, and there is no cloud-init here
+    # to do it instead.
+    resize=root-partition-auto-resize.service
+    resize_unit=$(find "${MERGED}/usr/lib/systemd/system" "${MERGED}/lib/systemd/system" -maxdepth 1 -name "$resize" -print -quit 2>/dev/null)
+    [ -n "$resize_unit" ] || { echo "E: the image has no ${resize}; the root partition would never grow" >&2; exit 1; }
+    ln -sf "${resize_unit#"$MERGED"}" "${MERGED}/etc/systemd/system/vyos.target.wants/${resize}"
+fi
 
 # The other half of the seed: say what vyos-router made of the configuration.
 # A rejected config.boot reaches the console as the single line "Configuration
@@ -151,7 +196,7 @@ esac
 # has to sort before 40-vyos-menu-autoload.cfg, which is where the entries this
 # protects are defined.
 cat > "${GRUB_CFG_D}/05-cozy-superusers-autoload.cfg" <<EOF
-# Managed by barerouter (kubevirt/inject-appliance.sh).
+# Managed by barerouter (appliance/inject-appliance.sh).
 # The password is generated at build time and discarded; nothing can authenticate
 # against it. That is deliberate — see the comment in that script.
 set superusers="cozy-locked"
@@ -190,6 +235,16 @@ sort_grub_inodes() {
     done
 }
 sort_grub_inodes "$GRUB_CFG_D"
+
+# A VM reset in its first minute, which a zone does when it restarts or moves
+# one at the wrong moment, left the files that boot had just written at zero
+# length: ext4 commits a file's name before its data. Among them was the key of
+# the HTTPS API, next to the record that says it was generated, and the router
+# never served the API again. Journalling the data as well commits both
+# together; a router writes too little to its root for the cost to matter.
+tune2fs -o journal_data "${LOOP}p3" >/dev/null
+tune2fs -l "${LOOP}p3" | grep -q '^Default mount options:.*journal_data' \
+    || { echo "E: the root filesystem did not take data journalling" >&2; exit 1; }
 
 sync
 echo "I: appliance injection complete"
