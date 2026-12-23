@@ -6,7 +6,7 @@ SHELL := /usr/bin/env bash
 # the day that kernel leaves the mirror. `make verify-pin` compares the two
 # before a build is attempted; docs/releasing.md has the bump procedure.
 VYOS_BUILD_IMAGE ?= vyos/vyos-build:rolling@sha256:c8731d9032d1bc686cc3d290c957ccd81a832c804b243240fe14e8f8cd1fe9bf
-VYOS_BUILD_REF   ?= c553ece590df0837eb25c9ff862bd1864afb08c0
+VYOS_BUILD_REF   ?= 3ba8b0caf7b9b2f7ca8b35d16d6f87eba6dac7b8
 VYOS_MIRROR      ?= https://packages.vyos.net/repositories/rolling
 
 # What a disk installs on top of the ISO, whatever its platform. Neither is in the VyOS
