@@ -1,0 +1,11 @@
+[Unit]
+Description=Grow the root partition into the boot disk
+Documentation=file:///usr/libexec/vyos/op_mode/force_root-partition-auto-resize.sh
+After=vyos-router.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/vyos/op_mode/force_root-partition-auto-resize.sh
+
+[Install]
+WantedBy=vyos.target

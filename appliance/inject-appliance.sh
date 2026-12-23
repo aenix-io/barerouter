@@ -114,14 +114,16 @@ find "${MERGED}/usr/lib/live/config" "${MERGED}/lib/live/config" -maxdepth 1 -na
     || { echo "E: the image has no live-config ssl-cert component; nothing would generate the key of the API" >&2; exit 1; }
 
 if [ "$PLATFORM" = opennebula ]; then
-    # A zone creates the boot volume at the size the VM asks for, usually
-    # larger than the image. vyos-1x ships the unit that grows the root
-    # partition into it and leaves it disabled, and there is no cloud-init here
-    # to do it instead.
-    resize=root-partition-auto-resize.service
-    resize_unit=$(find "${MERGED}/usr/lib/systemd/system" "${MERGED}/lib/systemd/system" -maxdepth 1 -name "$resize" -print -quit 2>/dev/null)
-    [ -n "$resize_unit" ] || { echo "E: the image has no ${resize}; the root partition would never grow" >&2; exit 1; }
-    ln -sf "${resize_unit#"$MERGED"}" "${MERGED}/etc/systemd/system/vyos.target.wants/${resize}"
+    # A zone may grow the disk at any time, and there is no cloud-init here to
+    # grow the root partition into it. vyos-1x has a unit for that, but takes
+    # it for a setting: loading a configuration without `system option
+    # root-partition-auto-resize` disables it, so it would only ever run once.
+    # The unit here runs the same script and no configuration switches it off.
+    resize=/usr/libexec/vyos/op_mode/force_root-partition-auto-resize.sh
+    [ -x "${MERGED}${resize}" ] || { echo "E: the image has no ${resize}; the root partition would never grow" >&2; exit 1; }
+    install -m 0644 "${OVERLAY_DIR}/barerouter-grow-root.service" "${MERGED}/etc/systemd/system/barerouter-grow-root.service"
+    ln -sf /etc/systemd/system/barerouter-grow-root.service \
+        "${MERGED}/etc/systemd/system/vyos.target.wants/barerouter-grow-root.service"
 fi
 
 # The other half of the seed: say what vyos-router made of the configuration.
