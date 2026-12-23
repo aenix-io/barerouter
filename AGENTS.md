@@ -39,10 +39,14 @@ This file provides structured guidance for AI coding assistants and agents worki
 - `debrand/NOTICE.image` - the notice the image carries at `/usr/share/vyos/EULA`, which `show license` prints
 - `hack/check-branding.sh` - fails when a built ISO still shows the VyOS name or artwork
 - `hack/source-manifest.py` - writes where the source of every package in the ISO is
-- `hack/build-disk.sh` - installs the ISO onto a disk and adds the KubeVirt appliance from `kubevirt/`
-- `kubevirt/` - the appliance layer: NoCloud config seed, config report, guest agent, bootloader lock; its contract is in [`kubevirt.md`](./docs/kubevirt.md)
-- `hack/check-disk.sh` - fails when the KubeVirt disk shows the VyOS name in its boot entries, GRUB configuration or appliance files
-- `hack/test-appliance.sh` - the two ways the bootloader lock can fail open silently
+- `hack/build-disk.sh` - installs the ISO onto a disk and adds the appliance from `appliance/` and the platform's own files
+- `appliance/` - what every disk adds to the ISO: config seed, config report, guest agent, bootloader lock
+- `kubevirt/` - what only the KubeVirt disk has: its flavor, default configuration and containerDisk; its contract is in [`kubevirt.md`](./docs/kubevirt.md)
+- `opennebula/` - what only the OpenNebula disk has: its flavor and default configuration; its contract is in [`opennebula.md`](./docs/opennebula.md)
+- `hack/check-disk.sh` - fails when a disk shows the VyOS name in its boot entries, GRUB configuration or appliance files
+- `hack/test-opennebula-disk.sh` - boots the OpenNebula disk under QEMU with a context disk, once for each way a zone can configure it: `USER_DATA` from a controller, `USER_DATA` as text, and the variables of the context alone
+- `hack/test-seed-context.py` - what the OpenNebula seed makes of a context, without an image
+- `hack/test-appliance.sh` - the two ways the bootloader lock can fail open silently, and that the seed installs a NoCloud seed on every boot and an OpenNebula context once
 - `hack/check-commit-trailers.sh` - commit attribution check, the same script as in cozystack
 
 ### Conventions

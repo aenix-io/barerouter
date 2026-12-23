@@ -5,11 +5,11 @@ SHELL := /usr/bin/env bash
 # VYOS_BUILD_REF whose data/defaults.toml names an older kernel stops building
 # the day that kernel leaves the mirror. `make verify-pin` compares the two
 # before a build is attempted; docs/releasing.md has the bump procedure.
-VYOS_BUILD_IMAGE ?= vyos/vyos-build:rolling@sha256:482461a415e2fa05b5b1753bfa5490f6fd349585b88be6c23314867b770bb1a0
-VYOS_BUILD_REF   ?= 9536a36e32f404b7ab637953ebab74b3fac6815f
+VYOS_BUILD_IMAGE ?= vyos/vyos-build:rolling@sha256:c8731d9032d1bc686cc3d290c957ccd81a832c804b243240fe14e8f8cd1fe9bf
+VYOS_BUILD_REF   ?= 3ba8b0caf7b9b2f7ca8b35d16d6f87eba6dac7b8
 VYOS_MIRROR      ?= https://packages.vyos.net/repositories/rolling
 
-# What the KubeVirt disk installs on top of the ISO. Neither is in the VyOS
+# What a disk installs on top of the ISO, whatever its platform. Neither is in the VyOS
 # repository, so both come from the Debian pool, pinned by digest. A `+deb12uN`
 # version is a security-update stream and leaves the pool once superseded; the
 # digest check then fails the build rather than taking whatever is there.
@@ -24,18 +24,22 @@ VERSION ?= 0.0.0-dev
 ARCH    ?= amd64
 OUT     ?= _out
 
+# The platform a disk is built for: kubevirt or opennebula.
+PLATFORM ?= kubevirt
+
 ISO        := $(OUT)/barerouter-$(VERSION)-$(ARCH).iso
-DISK       := $(OUT)/barerouter-$(VERSION)-kubevirt-$(ARCH).qcow2
+DISK       := $(OUT)/barerouter-$(VERSION)-$(PLATFORM)-$(ARCH).qcow2
 DISK_IMAGE ?= ghcr.io/aenix-io/barerouter/kubevirt-disk
 
-export VYOS_BUILD_IMAGE VYOS_BUILD_REF VYOS_MIRROR VERSION ARCH OUT KUBEVIRT_DEB_URLS KUBEVIRT_DEB_SHA256
+export VYOS_BUILD_IMAGE VYOS_BUILD_REF VYOS_MIRROR VERSION ARCH OUT PLATFORM KUBEVIRT_DEB_URLS KUBEVIRT_DEB_SHA256
 
-.PHONY: iso disk disk-image check check-disk test-hook verify-pin lint clean
+.PHONY: iso disk disk-image check check-disk test-disk test-hook verify-pin lint clean
 
 iso: verify-pin test-hook
 	hack/build-iso.sh
 
-# Built from the ISO and the tree `make iso` left in $(OUT); run after it.
+# Built from the ISO and the tree `make iso` left in $(OUT); run after it, once
+# for each PLATFORM.
 disk:
 	hack/build-disk.sh
 
@@ -43,7 +47,7 @@ disk:
 # only built, into the local docker.
 disk-image:
 	docker buildx build -f kubevirt/Dockerfile \
-		--build-arg DISK=$(notdir $(DISK)) \
+		--build-arg DISK=barerouter-$(VERSION)-kubevirt-$(ARCH).qcow2 \
 		-t $(DISK_IMAGE):$(VERSION) \
 		--metadata-file $(OUT)/disk-image.json \
 		$(if $(PUSH),--push,--load) \
@@ -57,6 +61,11 @@ check:
 check-disk:
 	TMPDIR=$(abspath $(OUT)) hack/check-disk.sh $(DISK)
 
+# Boots the OpenNebula disk under QEMU with a context disk and checks what a
+# controller relies on. Needs qemu-system-x86_64 and an ISO 9660 writer.
+test-disk:
+	hack/test-opennebula-disk.sh $(OUT)/barerouter-$(VERSION)-opennebula-$(ARCH).qcow2
+
 test-hook:
 	hack/test-debrand-hook.sh
 
@@ -64,8 +73,8 @@ verify-pin:
 	hack/verify-pin.sh
 
 lint:
-	shellcheck hack/*.sh kubevirt/*.sh kubevirt/overlay/*.sh
-	python3 -m py_compile hack/*.py debrand/chroot/*.chroot
+	shellcheck hack/*.sh appliance/*.sh appliance/overlay/*.sh
+	python3 -m py_compile hack/*.py appliance/overlay/*.py debrand/chroot/*.chroot
 
 clean:
 	rm -rf $(OUT)
