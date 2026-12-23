@@ -33,6 +33,9 @@ jobs:
       - name: Appliance bootloader lock
         run: hack/test-appliance.sh
 
+      - name: OpenNebula context seed
+        run: hack/test-seed-context.py
+
   # Commit-message lint for the attribution rules in docs/agents/contributing.md
   # that a reviewer would otherwise have to read `git log` to catch. It lives
   # here rather than in the unit-test job of pull-requests.yaml, which is gated

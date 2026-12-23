@@ -14,9 +14,9 @@
 # itself and counts on a reboot putting the gateway back on its seed.
 #
 # OpenNebula, the context disk labelled `CONTEXT`, whose context.sh carries the
-# config.boot in USER_DATA. It is installed on the first boot only. There the
-# controller configures the router over the API and saves it, and the saved
-# configuration is the state: installing the seed again would undo every route
+# config.boot in USER_DATA or the variables to make one from. It is installed on
+# the first boot only. From there on a controller or a person configures the
+# router and saves it, and the saved configuration is the state: installing the seed again would undo every route
 # and NAT rule applied since the VM was created.
 #
 # Either way the configuration carries the controller's API credentials and is
@@ -101,58 +101,28 @@ seed_context() {
         return
     fi
 
-    # The values are read, the file is never sourced. one-context sources it,
-    # which runs whatever the context happens to contain, and nothing here needs
-    # the rest of it. OpenNebula writes each value single-quoted on one line, and
-    # a base64 payload has no quote to end the match early.
-    encoding=$(sed -n "s/^USERDATA_ENCODING='\(.*\)'\$/\1/p" "$ctx")
-    payload=$(sed -n "s/^USER_DATA='\(.*\)'\$/\1/p" "$ctx")
-    nics=/run/barerouter-seed.nics
-    grep '^ETH[0-9][0-9]*_MAC=' "$ctx" > "$nics" 2>/dev/null || : > "$nics"
-    umount "$MNT" 2>/dev/null || true
-
-    if [ -z "$payload" ]; then
-        log "E: context.sh carries no USER_DATA; config not seeded"
-        return
-    fi
+    # The file is read and never sourced. one-context sources it, which runs
+    # whatever the context happens to contain.
     seeded=/run/barerouter-seed.config
+    rm -f "$seeded"
     umask 077
-    case "$encoding" in
-        base64) printf '%s' "$payload" | base64 -d > "$seeded" 2>/dev/null ;;
-        '')     printf '%s\n' "$payload" > "$seeded" ;;
-        *)      log "E: unsupported USERDATA_ENCODING '$encoding'; config not seeded"
-                return ;;
-    esac
-    if [ ! -s "$seeded" ]; then
-        log "E: USER_DATA decoded to nothing; config not seeded"
-        return
-    fi
-
-    # USER_DATA has to be a config.boot. A platform that wraps user-data into a
-    # cloud-init MIME archive for its ordinary instances must not do it for the
-    # router: installed here, the archive leaves vyos-router with a file it
-    # cannot parse and the guest with no network at all.
-    if ! head -c 512 "$seeded" | grep -qE '^[a-z-]+ \{'; then
-        log "E: USER_DATA is not a router configuration (got $(head -c 40 "$seeded" | tr -d '\n')); config not seeded"
-        return
-    fi
-
-    # What only the VM can add: see barerouter-seed-context.py. When it fails
-    # the configuration is installed as the controller rendered it.
-    if /usr/local/sbin/barerouter-seed-context.py "$seeded" "$nics" > /run/barerouter-seed.report 2>&1; then
-        :
-    else
-        log "W: could not complete the configuration; installing it as rendered"
-    fi
+    /usr/local/sbin/barerouter-seed-context.py "$ctx" "$seeded" > /run/barerouter-seed.report 2>&1
+    status=$?
+    umount "$MNT" 2>/dev/null || true
     while IFS= read -r line; do
         log "$line"
     done < /run/barerouter-seed.report
+    if [ "$status" -ne 0 ] || [ ! -s "$seeded" ]; then
+        log "E: no configuration taken from the context (status $status)"
+        rm -f "$seeded"
+        return
+    fi
 
     if install_config "$seeded" "$1"; then
         touch "$SEEDED_MARK"
         sync "$CONFIG_DIR" 2>/dev/null || true
     fi
-    # It can hold an API key.
+    # It can hold an API key or the hash of a password.
     rm -f "$seeded"
 }
 
