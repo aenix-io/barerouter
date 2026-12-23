@@ -50,6 +50,7 @@ TAG_NODES = {
     ("interfaces", "ethernet"),
     ("protocols", "static", "route"),
     ("protocols", "static", "route6"),
+    ("system", "login", "user"),
     ("system", "login", "user", "admin", "authentication", "public-keys"),
 }
 NEXT_HOPS = {"next-hop"}
